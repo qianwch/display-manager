@@ -1,6 +1,8 @@
 # Display Manager
 
-Display Manager is a menu bar app for Apple silicon MacBooks running macOS 13 or later. With the lid open, you can turn off the built-in display and keep using the MacBook keyboard and trackpad.
+I built Display Manager because I wanted to use only my external monitor with my MacBook open. The Displays settings on my MacBook had no option to turn off just the built-in screen. This app adds that switch to the menu bar so I can keep using the MacBook keyboard and trackpad.
+
+Display Manager runs on Apple silicon MacBooks with macOS 13 or later.
 
 ## Download and install
 
