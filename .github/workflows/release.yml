@@ -1,0 +1,71 @@
+name: 发布 macOS 应用
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 检查版本标签
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          echo "RELEASE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "SPARKLE_DIR=$RUNNER_TEMP/sparkle" >> "$GITHUB_ENV"
+
+      - name: 运行测试并构建应用
+        run: |
+          make test
+          scripts/fetch-sparkle.sh "$SPARKLE_DIR"
+          make
+          test "$(plutil -extract CFBundleVersion raw '显示器切换.app/Contents/Info.plist')" = "$RELEASE_VERSION"
+
+      - name: 归档并签署更新
+        env:
+          SIGNING_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEY:?缺少 SPARKLE_PRIVATE_KEY}"
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          zip=DisplayManager-macOS-arm64.zip
+          ditto -c -k --sequesterRsrc --keepParent '显示器切换.app' "$out/$zip"
+          printf '%s' "$SIGNING_KEY" | "$SPARKLE_DIR/bin/generate_appcast" --ed-key-file - \
+            --maximum-deltas 0 --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" "$out"
+          printf '%s' "$SIGNING_KEY" | "$SPARKLE_DIR/bin/sign_update" --verify --ed-key-file - "$out/appcast.xml"
+          cd "$out"
+          shasum -a 256 "$zip" > SHA256SUMS.txt
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          # 重试时可以补全草稿。已经公开的相同版本保持原来的包与签名。
+          draft=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$GITHUB_REF_NAME\") | .isDraft")
+          if [[ "$draft" == true ]]; then
+            gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          elif [[ "$draft" != false ]]; then
+            gh release create "$GITHUB_REF_NAME" "$out"/* --verify-tag \
+              --title "Display Manager $RELEASE_VERSION" --notes-from-tag
+          fi
