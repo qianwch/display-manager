@@ -58,23 +58,31 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let busy = controller?.isBusy == true
         displayedLayout = state?.layout
         add(busy ? "正在切换显示器…" : state?.description ?? "无法读取显示器", enabled: false)
+        if let detail { add(detail, enabled: false) }
         if let state, !state.connectedExternals.isEmpty {
             add(state.connectedExternals.joined(separator: "、"), enabled: false)
+            menu.addItem(.separator())
+            addDisplayControls(for: state, busy: busy)
         }
-        if let detail { add(detail, enabled: false) }
         menu.addItem(.separator())
-        add("仅使用外接屏", action: #selector(externalOnly), enabled: !busy && state?.canDisable == true)
-        add("恢复内建屏", action: #selector(restore), enabled: !busy && state?.canEnable == true)
+        let updateItem = add("检查更新…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                             enabled: updates.updater.canCheckForUpdates)
+        updateItem.target = updates
+        add("退出显示器切换", action: #selector(quit), enabled: true, key: "q")
+    }
+
+    private func addDisplayControls(for state: DisplayState, busy: Bool) {
+        add("仅使用外接屏", action: #selector(externalOnly), enabled: !busy && state.canDisable)
+        add("恢复内建屏", action: #selector(restore), enabled: !busy && state.canEnable)
         menu.addItem(.separator())
-        let layout = state?.layout
-        let multiple = (layout?.physical.count ?? 0) > 1
-        let canSelectMode = !busy && (multiple || state?.canRestoreForLayout == true)
+        let layout = state.layout
+        let canSelectMode = !busy && (layout.physical.count > 1 || state.canRestoreForLayout)
         let mirror = add("镜像模式", action: #selector(mirrorDisplays), enabled: canSelectMode)
-        mirror.state = layout?.mode == .mirrored ? .on : .off
+        mirror.state = layout.mode == .mirrored ? .on : .off
         let extend = add("扩展模式", action: #selector(extendDisplays), enabled: canSelectMode)
-        extend.state = layout?.mode == .extended ? .on : .off
-        if layout?.mode == .mixed { add("当前为部分镜像", enabled: false) }
-        if let layout, layout.mode == .extended {
+        extend.state = layout.mode == .extended ? .on : .off
+        if layout.mode == .mixed { add("当前为部分镜像", enabled: false) }
+        if layout.mode == .extended {
             let main = add("主显示器", enabled: !busy)
             let choices = NSMenu()
             choices.autoenablesItems = false
@@ -88,11 +96,6 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             main.submenu = choices
         }
-        menu.addItem(.separator())
-        let updateItem = add("检查更新…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
-                             enabled: updates.updater.canCheckForUpdates)
-        updateItem.target = updates
-        add("退出显示器切换", action: #selector(quit), enabled: true, key: "q")
     }
 
     @discardableResult

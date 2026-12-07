@@ -10,7 +10,7 @@ Display Manager runs on Apple silicon MacBooks with macOS 13 or later.
 
 ## Display controls
 
-Click the two-display icon in the menu bar to choose a configuration.
+Click the two-display icon in the menu bar to see the current status. The following controls appear when a physical external display is connected.
 
 - **External display only** turns off the built-in panel and removes it from the desktop layout after a physical external monitor is awake.
 - **Restore built-in display** enables the built-in panel while the lid is open.
