@@ -55,7 +55,8 @@ func testLayouts(_ check: (Bool, String) -> Void) throws {
     catch is DisplayFailure { check(hardware.layoutWrites.count == 1, "拒绝基于过期菜单更换主屏") }
     hardware.layout = extended
     try controller.select(.makeMain(20), from: extended, now: 4)
-    controller.reconcile(now: 10)
+    check(controller.reconcile(now: 5) == 4, "切换主屏缺少完成通知时保留截止检查")
+    check(controller.reconcile(now: 10) == nil, "布局切换超时后停止定时检查")
     check(!controller.isBusy && controller.message != nil, "主屏未更改时报告验证超时")
     hardware.layout = single
     hardware.online = false

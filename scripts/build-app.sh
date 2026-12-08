@@ -22,6 +22,7 @@ fi
 ditto --noextattr --noqtn "$SPARKLE_DIR/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
 cp "$SPARKLE_DIR/LICENSE" "$contents/Resources/Sparkle-LICENSE.txt"
 xcrun swiftc -O -warnings-as-errors -target arm64-apple-macos13.0 \
+    -import-objc-header Sources/LidMessage.h \
     -F "$SPARKLE_DIR" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
     Sources/*.swift -o "$contents/MacOS/DisplayManager"
 codesign --force --sign - "$app"

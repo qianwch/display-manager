@@ -2,24 +2,17 @@ import AppKit
 import Sparkle
 
 final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var backend: DisplayBackend?
+    private lazy var hardware = Result { try SystemDisplays() }
     private var controller: DisplayController?
-    private var startupError: String?
+    private var lidObservation: LidObservation?
     private var timer: Timer?
+    private var refreshQueued = false
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
     private var displayedLayout: DisplayLayout?
     private let updates = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        do {
-            let hardware = try SystemDisplays()
-            backend = hardware
-            controller = DisplayController(backend: hardware)
-        } catch {
-            startupError = error.localizedDescription
-        }
-
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem = item
         let image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "显示器切换")
@@ -30,22 +23,42 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         updates.startUpdater()
-        NotificationCenter.default.addObserver(self, selector: #selector(refresh),
+        NotificationCenter.default.addObserver(self, selector: #selector(displayStateChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for event in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh), name: event, object: nil)
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayStateChanged), name: event, object: nil)
         }
     }
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    @objc private func displayStateChanged() {
+        guard !refreshQueued, let controller, controller.isBusy || controller.ownsDisconnection else { return }
+        refreshQueued = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            self?.refreshQueued = false
+            self?.refresh()
+        }
+    }
+
     @objc private func refresh() {
         timer?.invalidate()
-        controller?.reconcile(now: now)
-        guard let controller, controller.isBusy || controller.ownsDisconnection else { return }
-        let delay = controller.isBusy ? 0.35 : 3.0
+        timer = nil
+        guard let controller else { return }
+        var waitingForLid = false
+        let delay = controller.reconcile(now: now) {
+            waitingForLid = true
+            if lidObservation == nil {
+                lidObservation = LidObservation { [weak self] in self?.displayStateChanged() }
+                // 注册后再核对一次，覆盖读取合盖状态与订阅之间发生的开盖。
+                if lidObservation != nil { displayStateChanged() }
+            }
+            return lidObservation != nil
+        }
+        if !waitingForLid { lidObservation = nil }
+        guard let delay else { return }
         let next = Timer(timeInterval: delay, target: self, selector: #selector(refresh), userInfo: nil, repeats: false)
-        next.tolerance = delay * 0.1
+        next.tolerance = min(1, delay * 0.1)
         RunLoop.main.add(next, forMode: .common)
         timer = next
     }
@@ -53,8 +66,12 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         var state: DisplayState?
-        var detail = startupError ?? controller?.message
-        do { state = try backend?.read() } catch { detail = error.localizedDescription }
+        var detail = controller?.message
+        do {
+            let backend = try hardware.get()
+            if controller == nil { controller = DisplayController(backend: backend) }
+            state = try backend.read()
+        } catch { detail = error.localizedDescription }
         let busy = controller?.isBusy == true
         displayedLayout = state?.layout
         add(busy ? "正在切换显示器…" : state?.description ?? "无法读取显示器", enabled: false)
@@ -76,13 +93,14 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("恢复内建屏", action: #selector(restore), enabled: !busy && state.canEnable)
         menu.addItem(.separator())
         let layout = state.layout
-        let canSelectMode = !busy && (layout.physical.count > 1 || state.canRestoreForLayout)
+        let mode = layout.mode
+        let canSelectMode = !busy && (mode != .single || state.canRestoreForLayout)
         let mirror = add("镜像模式", action: #selector(mirrorDisplays), enabled: canSelectMode)
-        mirror.state = layout.mode == .mirrored ? .on : .off
+        mirror.state = mode == .mirrored ? .on : .off
         let extend = add("扩展模式", action: #selector(extendDisplays), enabled: canSelectMode)
-        extend.state = layout.mode == .extended ? .on : .off
-        if layout.mode == .mixed { add("当前为部分镜像", enabled: false) }
-        if layout.mode == .extended {
+        extend.state = mode == .extended ? .on : .off
+        if mode == .mixed { add("当前为部分镜像", enabled: false) }
+        if mode == .extended {
             let main = add("主显示器", enabled: !busy)
             let choices = NSMenu()
             choices.autoenablesItems = false

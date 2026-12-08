@@ -54,13 +54,17 @@ final class DisplayController {
     var isBusy: Bool { pending != nil || pendingLayout != nil }
     private var deadline: TimeInterval = 0
     private var nextRecovery: TimeInterval = 0
+    private var recoveryInterval: TimeInterval = 6
     private(set) var message: String?
 
     init(backend: DisplayBackend) { self.backend = backend }
 
     func select(enabled: Bool, now: TimeInterval) throws {
         guard !isBusy else { throw DisplayFailure("正在切换显示器，请稍候。") }
-        let state = try backend.read()
+        try setPanel(enabled: enabled, from: backend.read(), now: now)
+    }
+
+    private func setPanel(enabled: Bool, from state: DisplayState, now: TimeInterval) throws {
         guard let id = state.panel, enabled ? state.canEnable : state.canDisable else {
             throw DisplayFailure(enabled ? "请打开笔记本并确认系统可以识别内建屏。" : "请打开笔记本，并确认至少一台实体外接屏已经亮起。")
         }
@@ -123,8 +127,16 @@ final class DisplayController {
         }
     }
 
-    func reconcile(now: TimeInterval) {
-        guard ownsDisconnection || isBusy else { return }
+    private func postponeRecovery(now: TimeInterval) {
+        guard now >= nextRecovery else { return }
+        nextRecovery = now + recoveryInterval
+        recoveryInterval = min(60, recoveryInterval * 2)
+    }
+
+    /// 返回距离下次必要检查的秒数。稳定状态只等待系统通知。
+    @discardableResult
+    func reconcile(now: TimeInterval, observeLidChanges: () -> Bool = { false }) -> TimeInterval? {
+        guard ownsDisconnection || isBusy else { return nil }
         do {
             let state = try backend.read()
             if let request = pendingLayout { checkLayout(request, state: state, now: now) }
@@ -139,20 +151,28 @@ final class DisplayController {
             }
             if state.panelOnline && pending != false {
                 ownsDisconnection = false
-                nextRecovery = 0
-                return
             }
-            // 系统睡眠期间外屏可暂时熄灭。仍在线的外屏不视为已拔掉。
-            guard ownsDisconnection, !state.panelOnline, state.connectedExternals.isEmpty,
-                  state.lidClosed == false, !isBusy, now >= nextRecovery else { return }
-            nextRecovery = now + 6
-            try select(enabled: true, now: now)
+            if !ownsDisconnection || !state.connectedExternals.isEmpty {
+                nextRecovery = 0
+                recoveryInterval = 6
+            } else if !isBusy {
+                if state.lidClosed == true && observeLidChanges() { return nil }
+                guard state.lidClosed == false else { return 3 }
+                guard now >= nextRecovery else { return nextRecovery - now }
+                postponeRecovery(now: now)
+                try setPanel(enabled: true, from: state, now: now)
+            }
         } catch {
             if now >= deadline {
                 pending = nil
                 pendingLayout = nil
             }
             message = error.localizedDescription
+            if ownsDisconnection && !isBusy {
+                postponeRecovery(now: now)
+                return nextRecovery - now
+            }
         }
+        return isBusy ? max(0, deadline - now) : nil
     }
 }

@@ -40,9 +40,10 @@ struct DisplayLayout: Equatable {
     }
 
     var mode: DesktopMode {
-        guard physical.count > 1 else { return .single }
-        if physical.allSatisfy({ $0.mirrorSource == nil }) { return .extended }
-        let sources = Set(physical.map { $0.mirrorSource ?? $0.id })
+        let devices = physical
+        guard devices.count > 1 else { return .single }
+        if devices.allSatisfy({ $0.mirrorSource == nil }) { return .extended }
+        let sources = Set(devices.map { $0.mirrorSource ?? $0.id })
         return sources.count == 1 ? .mirrored : .mixed
     }
 

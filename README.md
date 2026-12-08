@@ -17,7 +17,9 @@ Click the two-display icon in the menu bar to see the current status. The follow
 - **Mirror** shows the same desktop on the active physical displays. **Extend** gives each display its own desktop. If only one external monitor is active and the lid is open, choosing either mode first enables the built-in display. If two external monitors are already active, the choice applies to those monitors.
 - **Main display** appears only in extended mode. Choose a screen to make it primary while keeping the relative positions of the desktops. A checkmark identifies the current primary display.
 
-Connecting a monitor leaves the current configuration in place until you choose a mode. If Display Manager turned off the built-in panel, it tries to restore it when the last physical external display disconnects and the lid is open. Keep the app running for this recovery behavior.
+Connecting a monitor leaves the current configuration in place until you choose a mode. If Display Manager turned off the built-in panel, it tries to restore it when the last physical external display disconnects and the lid is open. Keep the app running for this recovery behavior. With a stable display configuration, the app waits for macOS notifications and performs no scheduled display checks, including in external-only mode.
+
+If you disconnect the last monitor with the lid closed, the app listens for the lid to open before restoring the built-in display. It falls back to a timed check if it cannot subscribe to lid changes or read the lid state.
 
 ## Automatic updates
 

@@ -6,7 +6,7 @@ FLAGS := -target arm64-apple-macos13.0 -O -warnings-as-errors
 .PHONY: all test status
 all: $(BINARY)
 
-$(BINARY): $(wildcard Sources/*.swift) Info.plist Makefile scripts/build-app.sh scripts/fetch-sparkle.sh
+$(BINARY): $(wildcard Sources/*.swift) Sources/LidMessage.h Info.plist Makefile scripts/build-app.sh scripts/fetch-sparkle.sh
 	scripts/build-app.sh "$(APP)"
 
 test:
