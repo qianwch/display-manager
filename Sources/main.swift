@@ -7,6 +7,12 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lidObservation: LidObservation?
     private var timer: Timer?
     private var refreshQueued = false
+    private var observesReconfiguration = false
+    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in
+        guard !flags.contains(.beginConfigurationFlag),
+              !flags.intersection([.addFlag, .removeFlag, .enabledFlag, .disabledFlag]).isEmpty else { return }
+        DispatchQueue.main.async { (NSApp.delegate as? MenuApp)?.displayStateChanged() }
+    }
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
     private var displayedLayout: DisplayLayout?
@@ -23,11 +29,16 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         updates.startUpdater()
+        observesReconfiguration = CGDisplayRegisterReconfigurationCallback(Self.reconfigured, nil) == .success
         NotificationCenter.default.addObserver(self, selector: #selector(displayStateChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for event in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayStateChanged), name: event, object: nil)
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if observesReconfiguration { CGDisplayRemoveReconfigurationCallback(Self.reconfigured, nil) }
     }
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -37,28 +48,33 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshQueued = true
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
             self?.refreshQueued = false
-            self?.refresh()
+            self?.reconcileDisplays(afterNotification: true)
         }
     }
 
     @objc private func refresh() {
+        reconcileDisplays(afterNotification: false)
+    }
+
+    private func reconcileDisplays(afterNotification: Bool) {
         timer?.invalidate()
         timer = nil
         guard let controller else { return }
-        var waitingForLid = false
-        let delay = controller.reconcile(now: now) {
-            waitingForLid = true
-            if lidObservation == nil {
-                lidObservation = LidObservation { [weak self] in self?.displayStateChanged() }
-                // 注册后再核对一次，覆盖读取合盖状态与订阅之间发生的开盖。
-                if lidObservation != nil { displayStateChanged() }
-            }
-            return lidObservation != nil
+        // 在下一次读取前就订阅；睡眠期间可能没有机会处理最后一次拔线通知。
+        if controller.ownsDisconnection && lidObservation == nil {
+            lidObservation = LidObservation { [weak self] in self?.displayStateChanged() }
         }
-        if !waitingForLid { lidObservation = nil }
-        guard let delay else { return }
-        let next = Timer(timeInterval: delay, target: self, selector: #selector(refresh), userInfo: nil, repeats: false)
-        next.tolerance = min(1, delay * 0.1)
+        var delay = controller.reconcile(now: now, observesLidChanges: lidObservation != nil)
+        // 热插拔或唤醒通知可能早于最终桌面配置；在通知过后补读一次。
+        if !controller.ownsDisconnection {
+            lidObservation = nil
+        } else if delay == nil {
+            if afterNotification { delay = 1 }
+            else if !observesReconfiguration { delay = 3 }
+        }
+        guard let interval = delay else { return }
+        let next = Timer(timeInterval: interval, target: self, selector: #selector(refresh), userInfo: nil, repeats: false)
+        next.tolerance = min(1, interval * 0.1)
         RunLoop.main.add(next, forMode: .common)
         timer = next
     }
@@ -82,6 +98,7 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             addDisplayControls(for: state, busy: busy)
         }
         menu.addItem(.separator())
+        add("关于显示器切换…", action: #selector(showAbout), enabled: true)
         let updateItem = add("检查更新…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                              enabled: updates.updater.canCheckForUpdates)
         updateItem.target = updates
@@ -128,6 +145,11 @@ final class MenuApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func externalOnly() { select(enabled: false) }
     @objc private func restore() { select(enabled: true) }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
 
     @objc private func mirrorDisplays() { applyLayout(.mirror) }
     @objc private func extendDisplays() { applyLayout(.extend) }

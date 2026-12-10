@@ -19,7 +19,7 @@ Click the two-display icon in the menu bar to see the current status. The follow
 
 Connecting a monitor leaves the current configuration in place until you choose a mode. If Display Manager turned off the built-in panel, it tries to restore it when the last physical external display disconnects and the lid is open. Keep the app running for this recovery behavior. With a stable display configuration, the app waits for macOS notifications and performs no scheduled display checks, including in external-only mode.
 
-If you disconnect the last monitor with the lid closed, the app listens for the lid to open before restoring the built-in display. It falls back to a timed check if it cannot subscribe to lid changes or read the lid state.
+While the built-in display is disabled by the app, it listens for display and lid changes. If you unplug the last monitor with the lid closed, recovery waits until you open it. When macOS temporarily lists only a placeholder desktop, the app uses the panel ID it recorded before disconnection to request reconnection. It checks that the built-in panel has rejoined the desktop. If the request fails to bring it back and only the placeholder remains, the app also asks macOS to restore its saved display configuration.
 
 ## Automatic updates
 
@@ -37,7 +37,7 @@ make status   # Inspect the current display configuration without changing it
 
 The build downloads a pinned Sparkle SDK and checks its SHA-256 digest. The app uses AppKit, Core Graphics, and private SkyLight functions to disconnect and reconnect the built-in display. Test that behavior again after major macOS upgrades.
 
-For a hardware check, start with both screens enabled. Select external-only mode and verify that the internal panel is dark and the pointer stays on the external desktop. Restore the built-in display, switch back to external-only mode, then unplug the last monitor and confirm the internal display returns.
+For a hardware check, start with both screens enabled. Select external-only mode and verify that the internal panel is dark and the pointer stays on the external desktop. Restore the built-in display, switch back to external-only mode, then unplug the last monitor and confirm the internal screen lights up and shows the desktop. Repeat with the lid closed before unplugging and open it afterward.
 
 ## Publish a release
 

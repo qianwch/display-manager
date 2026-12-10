@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct DisplayState {
     let panel: UInt32?
@@ -6,14 +7,20 @@ struct DisplayState {
     let lidClosed: Bool?
     let connectedExternals: [String]
     let usableExternals: [String]
+    let onlyPlaceholderDesktop: Bool
     let layout: DisplayLayout
+
+    // 在线的面板在合盖、睡眠或重建桌面时仍可能不可用。
+    var panelUsable: Bool {
+        panelOnline && layout.screens.contains { $0.isPhysical && $0.id == panel }
+    }
 
     var canDisable: Bool {
         panel != nil && panelOnline && lidClosed == false && !usableExternals.isEmpty
     }
 
     var canEnable: Bool {
-        panel != nil && !panelOnline && lidClosed == false
+        panel != nil && lidClosed == false && (!panelOnline || (connectedExternals.isEmpty && !panelUsable))
     }
 
     var canRestoreForLayout: Bool {
@@ -23,7 +30,9 @@ struct DisplayState {
     var description: String {
         if lidClosed == true { return "笔记本已合盖" }
         if lidClosed == nil { return "无法读取开盖状态" }
+        if onlyPlaceholderDesktop { return "当前只有系统占位桌面" }
         if panel == nil { return "未识别到内建屏" }
+        if panelOnline && !panelUsable { return "内建屏在线，尚未进入可用桌面" }
         if panelOnline { return usableExternals.isEmpty ? "正在使用内建屏" : "内建屏与外接屏均已启用" }
         return usableExternals.isEmpty ? "内建屏已停用" : "仅使用外接屏"
     }
@@ -38,6 +47,7 @@ struct DisplayFailure: LocalizedError {
 protocol DisplayBackend {
     func read() throws -> DisplayState
     func setPanel(_ id: UInt32, enabled: Bool) throws
+    func restoreSavedConfigurationIfHeadless() throws
     func applyLayout(_ changes: [LayoutChange]) throws
 }
 
@@ -48,6 +58,7 @@ final class DisplayController {
         case applying(LayoutAction)
     }
     private let backend: DisplayBackend
+    private let log = Logger(subsystem: "local.display-manager.menubar", category: "recovery")
     private(set) var ownsDisconnection = false
     private(set) var pending: Bool?
     private var pendingLayout: LayoutRequest?
@@ -55,6 +66,7 @@ final class DisplayController {
     private var deadline: TimeInterval = 0
     private var nextRecovery: TimeInterval = 0
     private var recoveryInterval: TimeInterval = 6
+    private var lastRecoveryPanel: UInt32?
     private(set) var message: String?
 
     init(backend: DisplayBackend) { self.backend = backend }
@@ -69,6 +81,7 @@ final class DisplayController {
             throw DisplayFailure(enabled ? "请打开笔记本并确认系统可以识别内建屏。" : "请打开笔记本，并确认至少一台实体外接屏已经亮起。")
         }
         try backend.setPanel(id, enabled: enabled)
+        log.notice("已提交内建屏切换，ID \(id, privacy: .public)，启用 \(enabled, privacy: .public)")
         if !enabled { ownsDisconnection = true }
         pending = enabled
         deadline = now + 5
@@ -135,13 +148,14 @@ final class DisplayController {
 
     /// 返回距离下次必要检查的秒数。稳定状态只等待系统通知。
     @discardableResult
-    func reconcile(now: TimeInterval, observeLidChanges: () -> Bool = { false }) -> TimeInterval? {
+    func reconcile(now: TimeInterval, observesLidChanges: Bool = false) -> TimeInterval? {
         guard ownsDisconnection || isBusy else { return nil }
         do {
             let state = try backend.read()
             if let request = pendingLayout { checkLayout(request, state: state, now: now) }
+            let panelRestored = state.lidClosed == false && state.panelUsable
             if let target = pending {
-                if state.panelOnline == target {
+                if target ? panelRestored : !state.panelOnline {
                     pending = nil
                     message = nil
                 } else if now >= deadline {
@@ -149,20 +163,35 @@ final class DisplayController {
                     message = target ? "系统尚未恢复内建屏，可再次点击恢复。" : "内建屏仍在线，请重新切换。"
                 }
             }
-            if state.panelOnline && pending != false {
+            if ownsDisconnection && panelRestored && pending != false {
+                log.notice("内建屏已进入可用桌面，结束自动恢复")
                 ownsDisconnection = false
             }
             if !ownsDisconnection || !state.connectedExternals.isEmpty {
                 nextRecovery = 0
                 recoveryInterval = 6
+                lastRecoveryPanel = nil
             } else if !isBusy {
-                if state.lidClosed == true && observeLidChanges() { return nil }
+                if state.lidClosed == true && observesLidChanges { return nil }
                 guard state.lidClosed == false else { return 3 }
                 guard now >= nextRecovery else { return nextRecovery - now }
                 postponeRecovery(now: now)
-                try setPanel(enabled: true, from: state, now: now)
+                if state.onlyPlaceholderDesktop && (state.panel == nil || state.panel == lastRecoveryPanel) {
+                    // 没有可寻址的内屏，或上次启用同一内屏后仍只有占位桌面。
+                    log.notice("仅有系统占位桌面，请求恢复已保存的显示配置")
+                    try backend.restoreSavedConfigurationIfHeadless()
+                    lastRecoveryPanel = nil
+                    pending = true
+                    deadline = now + 5
+                    message = nil
+                } else {
+                    log.notice("最后一台实体外屏已断开，尝试启用内建屏 ID \(String(describing: state.panel), privacy: .public)")
+                    lastRecoveryPanel = state.panel
+                    try setPanel(enabled: true, from: state, now: now)
+                }
             }
         } catch {
+            log.error("核对显示配置失败：\(error.localizedDescription, privacy: .public)")
             if now >= deadline {
                 pending = nil
                 pendingLayout = nil

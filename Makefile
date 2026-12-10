@@ -13,7 +13,7 @@ test:
 	@set -eu; base="$$HOME/devel/codex-work"; mkdir -p "$$base"; \
 	tmp=$$(mktemp -d "$$base/display-manager-tests.XXXXXX"); \
 	trap 'rm -rf "$$tmp"' EXIT; \
-	xcrun swiftc $(FLAGS) Sources/DisplayController.swift Sources/DisplayLayout.swift Tests/*.swift -o "$$tmp/check"; \
+	xcrun swiftc $(FLAGS) Sources/DisplayController.swift Sources/DisplayLayout.swift Sources/SystemDisplays.swift Tests/*.swift -o "$$tmp/check"; \
 	"$$tmp/check"
 
 status: $(BINARY)

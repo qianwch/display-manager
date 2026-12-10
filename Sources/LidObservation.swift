@@ -1,7 +1,7 @@
 import Foundation
 import IOKit
 
-/// 注册、回调和销毁均在主线程，只在等待开盖恢复内建屏时使用。
+/// 注册、回调和销毁均在主线程，在本应用停用内建屏期间监听开合盖。
 final class LidObservation {
     private let port: IONotificationPortRef
     private var notification: io_object_t = 0

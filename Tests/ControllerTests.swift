@@ -7,10 +7,14 @@ final class FakeDisplays: DisplayBackend {
     var awake = true
     var failRead = false
     var failWrite = false
+    var onlyPlaceholderDesktop = false
+    var savedConfigurationRestores = 0
     var panel: UInt32? = 10
     var writes: [Bool] = []
     var reads = 0
-    var layout = DisplayLayout(screens: [], mainID: 10)
+    var layout = DisplayLayout(screens: [
+        LayoutScreen(id: 10, name: "内建屏", isPhysical: true, origin: .zero, mirrorSource: nil)
+    ], mainID: 10)
     var layoutWrites: [[LayoutChange]] = []
 
     func read() throws -> DisplayState {
@@ -18,7 +22,8 @@ final class FakeDisplays: DisplayBackend {
         if failRead { throw DisplayFailure("模拟读取失败") }
         return DisplayState(panel: panel, panelOnline: online, lidClosed: lid,
                             connectedExternals: external ? ["测试外屏"] : [],
-                            usableExternals: external && awake ? ["测试外屏"] : [], layout: layout)
+                            usableExternals: external && awake ? ["测试外屏"] : [],
+                            onlyPlaceholderDesktop: onlyPlaceholderDesktop, layout: layout)
     }
 
     func setPanel(_ id: UInt32, enabled: Bool) throws {
@@ -30,6 +35,11 @@ final class FakeDisplays: DisplayBackend {
     func applyLayout(_ changes: [LayoutChange]) throws {
         if failWrite { throw DisplayFailure("模拟布局提交失败") }
         layoutWrites.append(changes)
+    }
+
+    func restoreSavedConfigurationIfHeadless() {
+        precondition(lid == false && !external && onlyPlaceholderDesktop)
+        savedConfigurationRestores += 1
     }
 }
 
@@ -72,10 +82,10 @@ final class FakeDisplays: DisplayBackend {
         display.external = false
         display.lid = true
         check(controller.reconcile(now: 3) == 3, "无法订阅开盖消息时保留定时复查")
-        check(controller.reconcile(now: 3, observeLidChanges: { true }) == nil, "合盖拔线后等待开盖消息，取消定时复查")
+        check(controller.reconcile(now: 3, observesLidChanges: true) == nil, "合盖拔线后等待开盖消息，取消定时复查")
         check(display.writes == [false], "合盖拔线后等待开盖")
         display.lid = nil
-        check(controller.reconcile(now: 3, observeLidChanges: { fatalError("状态未知时不应等待开盖") }) == 3,
+        check(controller.reconcile(now: 3, observesLidChanges: true) == 3,
               "盖子状态读取失败时复查")
         display.lid = false
         display.failWrite = true
@@ -111,6 +121,7 @@ final class FakeDisplays: DisplayBackend {
         check(firstRetry == 6 && secondRetry == 12, "连续读取失败时逐步延长重试间隔")
         display.failRead = false
         check(controller.reconcile(now: 60) == nil, "读回稳定外屏状态后停止重试")
+        try testUnplugRecovery(check)
         try testLayouts(check)
     }
 }
